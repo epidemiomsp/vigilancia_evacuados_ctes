@@ -4,7 +4,7 @@
  */
 
 // ⚠️ PEGÁ ACÁ la URL de tu Web App de Apps Script (después de "Implementar → Aplicación web")
-const URL_RIOS = "https://script.google.com/macros/s/AKfycbzlrl9wsb1sXNLZNay6U0DMLiyqETQwMaeXvnEFrOzqFMHaHS8PjM3150rQohH9Oqtr/exec";
+const URL_RIOS = "https://script.google.com/macros/s/AKfycbxBChuMZDS7qSj6fPJAjntT1A2HjzmMh2dUB-zy7AnlESo1GdlZsSSpdOscdsP2WpTzPw/exec";
 
 let map = null;
 let markersCentros = L.layerGroup();
