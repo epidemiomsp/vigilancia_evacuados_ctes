@@ -1,7 +1,11 @@
 /**
  * Monitoreo Territorial de Evacuados — MDS Corrientes
- * Ríos (INA) + Centros de Evacuados + Stock de Sueros
+ * Ríos (INA en vivo) + Centros de Evacuados + Stock de Sueros
  */
+
+// ⚠️ PEGÁ ACÁ la URL de tu Web App de Apps Script (después de "Implementar → Aplicación web")
+const URL_RIOS = "https://script.google.com/macros/s/AKfycbw1QaReXXF-Kp2o4LmxiIBGnXUM1eqSBqW68giV2XwegCZaF2iDEk3sCkUg-oOY5zb5/exec";
+
 let map = null;
 let markersCentros = L.layerGroup();
 let markersRios = L.layerGroup();
@@ -12,15 +16,18 @@ let regionesVisibles = true;
 let deptosVisibles = false;
 let suerosVisibles = false;
 
+// Datos de ríos en memoria (se llenan desde el endpoint o fallback estático)
+let RIOS_DATA = [];
+
 const ICON_RIO = L.icon({ iconUrl: 'assets/Rio-removebg-preview.png', iconSize: [32, 32], iconAnchor: [16, 32], popupAnchor: [0, -28] });
 const ICON_CENTRO = L.icon({ iconUrl: 'assets/3304549.png', iconSize: [36, 36], iconAnchor: [18, 36], popupAnchor: [0, -32] });
 const ICON_SUERO = L.icon({ iconUrl: 'assets/3304549.png', iconSize: [30, 30], iconAnchor: [15, 30], popupAnchor: [0, -28] });
 
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
   initMap();
   actualizarKPIs();
   poblarFiltros();
-  renderRios();
+  await cargarRiosEnVivo();   // ← carga automática desde Apps Script
   aplicarFiltros();
   bindEventos();
 });
@@ -72,17 +79,77 @@ function poblarFiltros() {
 }
 
 function estadoRio(est) {
-  if (est.nivel >= est.evac) return 'evac';
-  if (est.nivel >= est.alerta) return 'alerta';
+  const nivel = Number(est.nivel ?? est.altura ?? 0);
+  if (nivel >= est.evac) return 'evac';
+  if (nivel >= est.alerta) return 'alerta';
   return 'normal';
+}
+
+/**
+ * Carga niveles de ríos desde el endpoint de Apps Script.
+ * Si falla (sin URL, sin red, error), usa el fallback estático de rios_estaciones.js.
+ */
+async function cargarRiosEnVivo() {
+  const cont = document.getElementById('listaRios');
+  if (cont) cont.innerHTML = '<p class="text-center text-slate-400 text-xs py-3">Cargando niveles INA…</p>';
+
+  // Si la URL todavía es el placeholder, usar estático de una
+  if (!URL_RIOS || URL_RIOS.includes('PEGAR_AQUI')) {
+    console.warn('[Ríos] URL_RIOS no configurada → usando datos estáticos');
+    RIOS_DATA = (typeof RIOS_ESTACIONES !== 'undefined') ? RIOS_ESTACIONES : [];
+    renderRios();
+    return;
+  }
+
+  try {
+    const res = await fetch(URL_RIOS, { method: 'GET', cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+
+    if (!Array.isArray(data) || data.length === 0) {
+      throw new Error('Respuesta vacía o inválida');
+    }
+
+    // Normalizar al formato que espera renderRios
+    RIOS_DATA = data.map(est => ({
+      id: est.id,
+      nombre: est.nombre,
+      rio: est.rio,
+      depto: est.depto,
+      alerta: Number(est.alerta),
+      evac: Number(est.evac),
+      aguasBajas: Number(est.aguasBajas ?? est.bajas ?? 0),
+      lat: est.lat,
+      lng: est.lng,
+      nivel: Number(est.nivel ?? est.altura ?? 0),
+      fecha: est.fecha || (est.historico && est.historico.length
+        ? est.historico[est.historico.length - 1].fecha
+        : '—'),
+      tendencia: est.tendencia || 'estable'
+    }));
+
+    console.log('[Ríos] Datos en vivo cargados:', RIOS_DATA.length, 'estaciones');
+    renderRios();
+  } catch (err) {
+    console.warn('[Ríos] Error al cargar en vivo → fallback estático:', err.message);
+    RIOS_DATA = (typeof RIOS_ESTACIONES !== 'undefined') ? RIOS_ESTACIONES : [];
+    renderRios();
+  }
 }
 
 function renderRios() {
   const cont = document.getElementById('listaRios');
+  if (!cont) return;
   cont.innerHTML = '';
   markersRios.clearLayers();
 
-  RIOS_ESTACIONES.forEach(est => {
+  if (!RIOS_DATA.length) {
+    cont.innerHTML = '<p class="text-center text-slate-400 text-xs py-3">Sin datos de ríos</p>';
+    return;
+  }
+
+  RIOS_DATA.forEach(est => {
+    const nivel = Number(est.nivel ?? 0);
     const st = estadoRio(est);
     const badge = st === 'evac' ? 'badge-evac' : st === 'alerta' ? 'badge-alerta' : 'badge-normal';
     const label = st === 'evac' ? 'EVACUACIÓN' : st === 'alerta' ? 'ALERTA' : 'Normal';
@@ -99,7 +166,7 @@ function renderRios() {
         <span class="text-[10px] font-bold px-1.5 py-0.5 rounded ${badge}">${label}</span>
       </div>
       <div class="mt-1 flex items-baseline gap-2">
-        <span class="text-lg font-extrabold ${st==='evac'?'text-rose-600':st==='alerta'?'text-amber-600':'text-emerald-600'}">${est.nivel.toFixed(2)} m</span>
+        <span class="text-lg font-extrabold ${st==='evac'?'text-rose-600':st==='alerta'?'text-amber-600':'text-emerald-600'}">${nivel.toFixed(2)} m</span>
         <span class="text-xs text-slate-500">${flecha} · Alerta ${est.alerta} / Evac ${est.evac}</span>
       </div>
     `;
@@ -115,11 +182,11 @@ function renderRios() {
           <b style="font-size:1rem">${est.nombre}</b><br>
           <span style="color:#64748b">${est.rio}</span><br>
           <div style="margin-top:6px;font-size:1.2rem;font-weight:800;color:${st==='evac'?'#dc2626':st==='alerta'?'#d97706':'#16a34a'}">
-            ${est.nivel.toFixed(2)} m ${flecha}
+            ${nivel.toFixed(2)} m ${flecha}
           </div>
           <div style="font-size:0.75rem;margin-top:4px">
             Alerta: ${est.alerta} m · Evacuación: ${est.evac} m<br>
-            Actualizado: ${est.fecha}
+            Actualizado: ${est.fecha || '—'}
           </div>
         </div>
       `);
@@ -394,9 +461,9 @@ function bindEventos() {
   });
 
   document.getElementById('btnExportExcel')?.addEventListener('click', exportarExcel);
-  document.getElementById('btnRefresh')?.addEventListener('click', () => {
+  document.getElementById('btnRefresh')?.addEventListener('click', async () => {
     actualizarKPIs();
-    renderRios();
+    await cargarRiosEnVivo();   // vuelve a pedir datos en vivo a Apps Script
     aplicarFiltros();
   });
 
